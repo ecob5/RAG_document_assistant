@@ -1,42 +1,62 @@
 # RAG Document Assistant
 
-Uma API REST em TypeScript para carregar documentos e responder perguntas usando **RAG (Retrieval-Augmented Generation)**. O MVP aceita arquivos `.txt` e `.pdf`, extrai e fragmenta o texto, cria embeddings, faz busca vetorial em memória e usa um LLM para responder apenas com base nos trechos recuperados.
+> Uma API em TypeScript para conversar com documentos de forma rastreável: cada resposta vem acompanhada dos trechos que a sustentam.
 
-## Destaques
+Projeto desenvolvido por [ecob5](https://github.com/ecob5) para explorar uma implementação RAG enxuta, legível e pronta para evoluir. A ideia é simples: em vez de pedir ao modelo para “adivinhar”, a API recupera contexto relevante do documento antes de responder.
 
-- API Express tipada e organizada por responsabilidade.
-- Upload multipart de arquivos `.txt` e `.pdf` (máximo de 10 MB).
-- Extração de texto de PDF, chunks configuráveis com sobreposição e embeddings em lote.
-- Busca vetorial por similaridade de cosseno.
-- Respostas com fontes, incluindo arquivo, chunk e relevância.
-- Integração com OpenAI ou provedor compatível com a API da OpenAI.
-- Validação de entrada e respostas de erro consistentes.
-- Testes unitários para a divisão de texto e a busca vetorial.
+## O que este projeto resolve
 
-## Arquitetura
+- Recebe documentos `.txt` e `.pdf` por upload.
+- Extrai, normaliza e divide o conteúdo em partes menores.
+- Gera embeddings e encontra os trechos semanticamente mais próximos da pergunta.
+- Usa apenas esse contexto para redigir a resposta.
+- Devolve também o arquivo, o chunk e a relevância de cada fonte usada.
+
+## Decisões de implementação
+
+Escolhi uma arquitetura em camadas e armazenamento vetorial em memória. Para um projeto de portfólio, isso deixa o fluxo RAG explícito e testável sem exigir infraestrutura extra para começar.
 
 ```text
-POST /api/documents
-  -> extrator (.txt/.pdf) -> chunker -> embeddings -> vetor + metadados em memória
+documento
+  -> extração de texto
+  -> chunks com sobreposição
+  -> embeddings
+  -> índice vetorial em memória
 
-POST /api/questions
-  -> embedding da pergunta -> busca por cosseno -> contexto selecionado -> LLM -> resposta + fontes
+pergunta
+  -> embedding da pergunta
+  -> busca por similaridade de cosseno
+  -> contexto recuperado
+  -> resposta do LLM + fontes
 ```
 
-O armazenamento vetorial é propositalmente em memória para manter o MVP simples e executável. Os documentos são perdidos ao reiniciar o processo. A fronteira está isolada em `src/rag/vector-store.ts`, permitindo trocar por pgvector, Pinecone ou Qdrant sem alterar as rotas.
+O ponto de troca do armazenamento está concentrado em `src/rag/vector-store.ts`. Assim, uma próxima versão pode usar pgvector, Qdrant ou Pinecone sem reescrever as rotas ou os serviços de domínio.
 
-## Pré-requisitos
+## Stack
+
+- Node.js + Express
+- TypeScript com tipagem estrita
+- OpenAI SDK (ou provedor compatível)
+- Multer para upload e `pdf-parse` para extração de PDF
+- Zod para validação
+- Vitest para testes unitários
+
+## Começando
+
+### Pré-requisitos
 
 - Node.js 20 ou superior
-- Uma chave de API da OpenAI (ou de um provedor compatível)
+- Chave de API da OpenAI ou de outro provedor compatível com a API da OpenAI
 
-## Instalação e execução
+### Instalação
 
 ```bash
+git clone https://github.com/ecob5/RAG_document_assistant.git
+cd RAG_document_assistant
 npm install
 ```
 
-Crie o arquivo de configuração a partir do exemplo:
+Crie o arquivo local de ambiente:
 
 ```bash
 # macOS/Linux
@@ -46,13 +66,15 @@ cp .env.example .env
 Copy-Item .env.example .env
 ```
 
-Edite `.env` e defina `OPENAI_API_KEY`. Para OpenAI, `OPENAI_BASE_URL` deve ficar vazio. Em seguida:
+Preencha `OPENAI_API_KEY` no `.env` e inicie a API:
 
 ```bash
 npm run dev
 ```
 
-A API estará disponível em `http://localhost:3000`. Para gerar a versão de produção:
+O servidor estará em `http://localhost:3000`.
+
+Para gerar e executar a versão compilada:
 
 ```bash
 npm run build
@@ -61,45 +83,39 @@ npm start
 
 ## Configuração
 
-| Variável | Padrão | Descrição |
+| Variável | Padrão | Uso |
 | --- | --- | --- |
 | `PORT` | `3000` | Porta HTTP. |
-| `OPENAI_API_KEY` | — | Obrigatória. Chave do provedor. |
-| `OPENAI_BASE_URL` | vazio | URL base para um provedor compatível. |
-| `LLM_MODEL` | `gpt-4.1-mini` | Modelo que redige a resposta. |
-| `EMBEDDING_MODEL` | `text-embedding-3-small` | Modelo usado em documentos e perguntas. |
-| `CHUNK_SIZE` | `1000` | Tamanho máximo aproximado dos chunks, em caracteres. |
-| `CHUNK_OVERLAP` | `150` | Sobreposição em caracteres entre chunks. |
-| `TOP_K` | `4` | Número padrão de chunks recuperados. |
+| `OPENAI_API_KEY` | — | Chave da API; obrigatória. |
+| `OPENAI_BASE_URL` | vazio | URL para um provedor compatível. |
+| `LLM_MODEL` | `gpt-4.1-mini` | Modelo responsável pela resposta. |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | Modelo usado na indexação e busca. |
+| `CHUNK_SIZE` | `1000` | Tamanho máximo aproximado de um chunk, em caracteres. |
+| `CHUNK_OVERLAP` | `150` | Trecho repetido entre chunks vizinhos. |
+| `TOP_K` | `4` | Quantidade padrão de fontes recuperadas. |
 
-Para outro provedor compatível, defina `OPENAI_BASE_URL`, `OPENAI_API_KEY` e os identificadores de modelo aceitos por ele.
+## API
 
-## Endpoints
-
-### Saúde
-
-`GET /health`
+### Status
 
 ```bash
 curl http://localhost:3000/health
 ```
 
-### Enviar documento
+### Indexar um documento
 
-`POST /api/documents` recebe `multipart/form-data`, com o campo `file`.
+Envie um arquivo no campo multipart `file`.
 
 ```bash
 curl -X POST http://localhost:3000/api/documents \
-  -F "file=@./exemplo.pdf"
+  -F "file=@./contrato-prestacao-servicos.pdf"
 ```
-
-Resposta (`201`):
 
 ```json
 {
   "data": {
-    "id": "e2e0...",
-    "filename": "exemplo.pdf",
+    "id": "6a1b...",
+    "filename": "contrato-prestacao-servicos.pdf",
     "mimeType": "application/pdf",
     "characterCount": 14230,
     "chunkCount": 17,
@@ -108,9 +124,7 @@ Resposta (`201`):
 }
 ```
 
-### Listar documentos indexados
-
-`GET /api/documents`
+### Consultar documentos indexados
 
 ```bash
 curl http://localhost:3000/api/documents
@@ -118,24 +132,20 @@ curl http://localhost:3000/api/documents
 
 ### Fazer uma pergunta
 
-`POST /api/questions`
-
 ```bash
 curl -X POST http://localhost:3000/api/questions \
   -H "Content-Type: application/json" \
-  -d '{"question":"Qual é o prazo mencionado no documento?","topK":4}'
+  -d '{"question":"Qual é o prazo de rescisão previsto no contrato?","topK":4}'
 ```
-
-Resposta (`200`):
 
 ```json
 {
   "data": {
-    "answer": "O prazo mencionado é de 30 dias.",
+    "answer": "O prazo de rescisão previsto é de 30 dias.",
     "sources": [
       {
-        "documentId": "e2e0...",
-        "filename": "exemplo.pdf",
+        "documentId": "6a1b...",
+        "filename": "contrato-prestacao-servicos.pdf",
         "chunkIndex": 2,
         "score": 0.8431
       }
@@ -144,47 +154,40 @@ Resposta (`200`):
 }
 ```
 
-No PowerShell, se `curl` estiver associado a outro comando, use `curl.exe` nos exemplos acima. Para evitar problemas de escape em corpos JSON, salve o conteúdo em um arquivo temporário e envie-o assim:
+No PowerShell, use `curl.exe` caso `curl` esteja associado a outro comando. Para evitar escape de JSON, o corpo também pode ser salvo em arquivo e enviado com `--data-binary "@pergunta.json"`.
 
-```powershell
-curl.exe -X POST http://localhost:3000/api/questions -H "Content-Type: application/json" --data-binary "@pergunta.json"
-```
+## Como o RAG funciona aqui
 
-## Fluxo RAG
+1. O upload verifica o formato e extrai texto do arquivo.
+2. O texto é fragmentado com sobreposição para não perder contexto nas bordas.
+3. Cada fragmento recebe um embedding e é associado aos metadados do documento.
+4. A pergunta também é transformada em embedding.
+5. A busca de cosseno seleciona os `topK` fragments mais próximos.
+6. O modelo recebe a pergunta e somente o contexto recuperado.
+7. A resposta retorna junto das fontes que participaram da recuperação.
 
-1. O upload valida o tipo do arquivo e extrai o texto.
-2. O texto é normalizado e dividido em chunks com sobreposição.
-3. Cada chunk recebe um embedding; chunk, vetor e metadados ficam no armazenamento em memória.
-4. A pergunta recebe um embedding e é comparada com os vetores por similaridade de cosseno.
-5. Os `topK` trechos mais relevantes tornam-se o contexto enviado ao LLM.
-6. A API retorna a resposta gerada e as fontes que compuseram o contexto.
-
-## Estrutura
+## Organização
 
 ```text
 src/
-  config/       # ambiente e parâmetros
-  controllers/  # adaptação HTTP
-  middlewares/  # tratamento global de erro
+  config/       # variáveis de ambiente e ajustes do pipeline
+  controllers/  # adaptação entre HTTP e casos de uso
+  middlewares/  # tratamento centralizado de erros
   rag/          # chunking e busca vetorial
-  routes/       # endpoints
-  services/     # extração, embeddings e perguntas
-  types/        # contratos de domínio
-  utils/        # erros, async wrapper e similaridade
-tests/          # testes unitários
+  routes/       # contratos HTTP
+  services/     # extração, embeddings, indexação e perguntas
+  types/        # contratos do domínio
+  utils/        # utilitários reutilizáveis
+tests/          # testes unitários do núcleo RAG
 ```
 
-## Qualidade
+## Verificação
 
 ```bash
 npm test
 npm run build
 ```
 
-## Limitações intencionais do MVP
+## Limites atuais e próximos passos
 
-- Os índices existem apenas durante a execução do processo.
-- Não há autenticação, autorização ou interface web.
-- PDFs digitalizados sem camada de texto exigiriam uma etapa adicional de OCR.
-
-Essas decisões deixam o núcleo RAG pequeno, legível e pronto para uma próxima iteração de persistência e segurança.
+O índice é intencionalmente temporário: ele é reiniciado junto com o processo. A próxima evolução natural é persistir vetores e metadados em uma base vetorial, além de adicionar OCR para PDFs digitalizados. Autenticação e interface ficam fora deste recorte para manter o foco no núcleo de recuperação e resposta.
