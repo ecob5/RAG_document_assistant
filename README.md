@@ -1,128 +1,50 @@
 # RAG Document Assistant
 
-Essa é uma API simples que recebe arquivos e deixa fazer perguntas sobre eles usando RAG. A ideia aqui foi entender o fluxo inteiro: pegar o texto, quebrar em partes, transformar em embeddings, procurar o que faz sentido para a pergunta e mandar isso como contexto para o modelo.
+Uso a API para pesquisar em PDFs e arquivos de texto. Na tela dá para abrir os trechos recuperados e conferir o que foi enviado ao modelo.
 
-Por enquanto ela aceita `.txt` e `.pdf`. Os dados ficam só na memória, então ao reiniciar o servidor os documentos somem. Para o escopo do projeto, achei mais simples deixar assim do que já colocar banco e infraestrutura no meio.
+## Rodando com Docker
 
-## O que usei
+Com o Docker Desktop aberto, crie um `.env` a partir de `.env.example` se ainda não tiver um. Para testar sem chave, rode no PowerShell:
 
-- Node.js, Express e TypeScript
-- OpenAI SDK para embeddings e resposta
-- Multer para upload
-- `pdf-parse` para ler PDF
-- Zod para validar o corpo das requisições
-
-## Rodando localmente
-
-Precisa ter Node 20+ e uma chave de API da OpenAI (ou de outro serviço compatível).
-
-```bash
-npm install
+```powershell
+$env:RAG_MODE="local"
+docker compose up -d --build
 ```
 
-Depois copia o arquivo de ambiente:
+No Linux ou macOS use `RAG_MODE=local docker compose up -d --build`.
 
-```bash
-# macOS/Linux
-cp .env.example .env
+Abra [a tela](http://localhost:8501), envie um TXT em UTF-8 ou PDF com texto e clique em **Indexar**. Selecione um arquivo ou pesquise em todos. Cada pergunta é independente. A pontuação indica similaridade de cosseno, não probabilidade de acerto.
 
-# PowerShell
-Copy-Item .env.example .env
-```
+O modo local usa contagem de palavras com hashing e devolve o trecho mais próximo, mesmo se ele não responder à pergunta.
 
-No `.env`, coloca a chave em `OPENAI_API_KEY` e roda:
+## Usando o modelo
 
-```bash
-npm run dev
-```
+Preencha `OPENAI_API_KEY` no .env com uma chave com saldo. No PowerShell execute `$env:RAG_MODE="openai"` e depois `docker compose up -d --build`. Esse é o modo padrão em um terminal novo. Reenvie os documentos ao trocar de modelo. Cada modelo tem sua própria coleção.
 
-Vai subir em `http://localhost:3000`.
+A API divide o texto em trechos de até 1000 caracteres com sobreposição de 150 por padrão. Envia os trechos ao provedor para gerar embeddings de 1536 dimensões. Na consulta, o pgvector busca os vetores mais próximos e a Responses API recebe a pergunta e os trechos encontrados. As chamadas podem gerar custos. As opções de modelos e tamanhos estão em .env.example. Outro provedor precisa suportar Embeddings e Responses.
 
-Se quiser gerar a versão compilada:
+O PostgreSQL mantém os textos e vetores no volume do Docker mesmo após `docker compose down`. Exclua arquivos pela barra lateral. Uso local, sem autenticação. Limites de 10 MiB e 500 trechos por arquivo. PDFs escaneados precisam de OCR externo.
 
-```bash
-npm run build
-npm start
-```
+## API
 
-## Variáveis
-
-| Variável | Para que serve |
-| --- | --- |
-| `PORT` | Porta do servidor. O padrão é `3000`. |
-| `OPENAI_API_KEY` | Chave da API. |
-| `OPENAI_BASE_URL` | Só precisa preencher se usar outro provedor. |
-| `LLM_MODEL` | Modelo usado para montar a resposta. |
-| `EMBEDDING_MODEL` | Modelo usado para criar os vetores. |
-| `CHUNK_SIZE` | Tamanho aproximado de cada pedaço do texto. |
-| `CHUNK_OVERLAP` | Parte que se repete entre dois pedaços. |
-| `TOP_K` | Quantos trechos vão para o contexto da pergunta. |
-
-Os valores padrão estão no `.env.example`.
-
-## Endpoints
-
-### Ver se está no ar
+[Documentação interativa](http://localhost:3000/docs). Em Bash, com um arquivo chamado notas.txt:
 
 ```bash
 curl http://localhost:3000/health
-```
-
-### Mandar um documento
-
-O campo do arquivo precisa se chamar `file`.
-
-```bash
-curl -X POST http://localhost:3000/api/documents \
-  -F "file=@./meu-arquivo.pdf"
-```
-
-### Ver os documentos carregados
-
-```bash
+curl -F "file=@notas.txt" http://localhost:3000/api/documents
 curl http://localhost:3000/api/documents
+curl -H 'Content-Type: application/json' -d '{"question":"Qual é o prazo?","topK":3}' http://localhost:3000/api/questions
 ```
 
-### Fazer uma pergunta
-
-```bash
-curl -X POST http://localhost:3000/api/questions \
-  -H "Content-Type: application/json" \
-  -d '{"question":"Qual é o prazo citado no documento?"}'
-```
-
-A resposta vem com o texto gerado e uma lista de fontes. Cada fonte mostra de qual arquivo veio o trecho, qual o número do chunk e a relevância encontrada.
-
-## Como está organizado
-
-```text
-src/
-  controllers/  # recebe as requisições
-  routes/       # define os endpoints
-  services/     # upload, embeddings e perguntas
-  rag/          # divide o texto e faz a busca por vetores
-  types/        # tipos usados no projeto
-  utils/        # funções menores e tratamento de erro
-```
-
-## Fluxo
-
-1. Faz upload do documento.
-2. A API extrai o texto e divide em chunks.
-3. Cada chunk vira um embedding e fica salvo em memória.
-4. Quando chega uma pergunta, ela também vira embedding.
-5. A API pega os chunks mais parecidos e envia junto com a pergunta para o modelo.
+Passe `documentId` no JSON para restringir a busca. Para excluir use `DELETE /api/documents/{id}`.
 
 ## Testes
 
+Com o banco rodando, use Python 3.13 em um ambiente virtual na raiz.
+
 ```bash
-npm test
+python -m pip install -r requirements.txt
+python -m pytest -q
 ```
 
-Tem testes básicos para a divisão do texto e para a ordenação da busca vetorial.
-
-## Coisas que ainda dariam para melhorar
-
-- Guardar os vetores em um banco para não perder os documentos ao reiniciar.
-- Colocar OCR para PDF escaneado.
-- Adicionar autenticação se a API for ficar pública.
+Os testes usam PostgreSQL real e simulam a IA. A transação é desfeita no fim. Para avaliar o modelo com a API no modo openai, rode `python evaluation/run.py`. O script envia um documento fictício e o remove ao terminar. Mede Recall@1 em três perguntas e verifica os termos esperados e uma recusa por falta de informação. É um teste pequeno de regressão. Uma resposta pode conter o termo certo e ainda incluir erros.

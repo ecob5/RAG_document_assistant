@@ -1,0 +1,34 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag
+    volumes:
+      - documents:/var/lib/postgresql/data
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 2s
+      retries: 30
+      timeout: 5s
+  api:
+    build: .
+    env_file: .env
+    environment:
+      RAG_MODE: ${RAG_MODE:-openai}
+      DATABASE_URL: postgresql+psycopg://rag:rag@db/rag
+    depends_on:
+      db:
+        condition: service_healthy
+    ports: ["127.0.0.1:3000:3000"]
+  ui:
+    build: .
+    command: streamlit run frontend/app.py --server.address=0.0.0.0 --browser.gatherUsageStats=false
+    environment:
+      API_URL: http://api:3000
+    depends_on: [api]
+    ports: ["127.0.0.1:8501:8501"]
+volumes:
+  documents:

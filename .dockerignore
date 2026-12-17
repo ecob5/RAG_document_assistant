@@ -1,0 +1,5 @@
+*
+!requirements.txt
+!app/
+!frontend/
+**/__pycache__/
